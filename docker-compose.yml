@@ -1,0 +1,63 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: interview-postgres
+    environment:
+      POSTGRES_DB: interview_db
+      POSTGRES_USER: interview_user
+      POSTGRES_PASSWORD: interview_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - payments_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U interview_user -d interview_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: interview-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  api:
+    build:
+      context: .
+    container_name: interview-api
+    command: sh -c "python -m app.migrate && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    environment:
+      API_KEY: super-secret-api-key
+      DATABASE_URL: postgresql+asyncpg://interview_user:interview_pass@db:5432/interview_db
+      DATABASE_SYNC_URL: postgresql+psycopg://interview_user:interview_pass@db:5432/interview_db
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+  consumer:
+    build:
+      context: .
+    container_name: interview-consumer
+    command: sh -c "python -m app.migrate && python -m app.consumer"
+    environment:
+      API_KEY: super-secret-api-key
+      DATABASE_URL: postgresql+asyncpg://interview_user:interview_pass@db:5432/interview_db
+      DATABASE_SYNC_URL: postgresql+psycopg://interview_user:interview_pass@db:5432/interview_db
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+volumes:
+  payments_postgres_data:
